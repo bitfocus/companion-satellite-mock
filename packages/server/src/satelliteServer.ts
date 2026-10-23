@@ -17,6 +17,13 @@ import { DeviceRegistry } from './devices.js'
 import type { SatelliteEvents } from './events.js'
 import { SatelliteSession, type DuplicatePolicy } from './satelliteSession.js'
 import { WebSocketConnection } from './transport/wsTransport.js'
+import { telemetry, type LimitName } from './telemetry.js'
+
+const ADMISSION_LIMITS: Record<'server-full' | 'too-many-for-ip' | 'connecting-too-fast', LimitName> = {
+	'server-full': 'connection-total',
+	'too-many-for-ip': 'connection-per-ip',
+	'connecting-too-fast': 'connection-rate',
+}
 
 export interface SatelliteServerOptions {
 	config: Config
@@ -137,6 +144,7 @@ export class SatelliteServer {
 
 			if (this.#blackout.blocks(ip)) {
 				this.#logger.info({ ...this.#ipFields(ip) }, 'connection refused: blackout')
+				telemetry.limitHit('blackout')
 				// 1013 rather than a terminate: the blackout is a test of how the client backs off, and
 				// a code it can read is part of what is being tested.
 				socket.close(1013, 'blackout')
@@ -145,6 +153,7 @@ export class SatelliteServer {
 
 			const admission = this.#registry.admit(ip)
 			if (!admission.ok) {
+				telemetry.limitHit(ADMISSION_LIMITS[admission.reason])
 				// The most forensically useful line here: a refusal is the shape abuse actually takes,
 				// and it is the one event with no connection to attach later detail to.
 				this.#logger.warn(

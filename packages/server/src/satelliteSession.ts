@@ -22,6 +22,7 @@ import { TokenBucket } from './limits.js'
 import type { SatelliteConnection } from './transport/types.js'
 import type { Device, DeviceRegistry } from './devices.js'
 import type { SatelliteEvents, Subscription } from './events.js'
+import { telemetry } from './telemetry.js'
 
 /** A handler for one protocol command. Phase 3 registers the device commands here. */
 export type CommandHandler = (context: CommandContext) => void
@@ -188,6 +189,7 @@ export class SatelliteSession {
 		const bytes = Buffer.byteLength(chunk)
 		if (!this.#byteBucket.take(bytes) || !this.#messageBucket.take()) {
 			this.#logger.warn({ bytes }, 'rate limit exceeded, closing connection')
+			telemetry.limitHit('message-rate')
 			this.#sendError('ERROR', 'Rate limit exceeded')
 			this.close()
 			return
@@ -209,6 +211,7 @@ export class SatelliteSession {
 		if (overflow) {
 			this.#logger.warn({ limit: this.#config.MAX_LINE_BYTES }, 'line too long, closing connection')
 			// Reproduces upstream's doubled token: message name ERROR *and* status ERROR.
+			telemetry.limitHit('line-length')
 			this.#sendError('ERROR', ERRORS.lineTooLong)
 			this.close()
 		}

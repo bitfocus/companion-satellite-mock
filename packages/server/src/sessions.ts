@@ -3,6 +3,7 @@ import { claimCodeMatches, generateClaimCode } from './claimCode.js'
 import type { Device } from './devices.js'
 import type { SatelliteSession } from './satelliteSession.js'
 import { AddressBuckets, TokenBucket, type Clock } from './limits.js'
+import { telemetry } from './telemetry.js'
 
 /** One line of the protocol trace, with payloads already elided. */
 export interface TraceEntry {
@@ -242,6 +243,14 @@ export class SessionManager {
 
 	/** Look up by claim code, rate limited by `clientIp` (see the class comment). Constant-time per candidate. */
 	claim(code: string, uiClientId: string, clientIp: string): ClaimResult {
+		const result = this.#claim(code, uiClientId, clientIp)
+		telemetry.claim(result.ok ? 'success' : result.reason)
+		if (!result.ok && result.reason === 'rate-limited') telemetry.limitHit('claim-per-ip')
+		if (!result.ok && result.reason === 'busy') telemetry.limitHit('claim-global')
+		return result
+	}
+
+	#claim(code: string, uiClientId: string, clientIp: string): ClaimResult {
 		if (!this.#claimBuckets.take(clientIp)) return { ok: false, reason: 'rate-limited' }
 		if (this.#claimFailures.available < 1) return { ok: false, reason: 'busy' }
 

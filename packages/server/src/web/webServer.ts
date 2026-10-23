@@ -10,6 +10,7 @@ import type { MockRuntime } from '../runtime.js'
 import type { SatelliteServer } from '../satelliteServer.js'
 import { normaliseIp, resolveClientIp } from '../limits.js'
 import { appRouter, type TrpcContext } from './trpc.js'
+import { telemetry } from '../telemetry.js'
 
 /**
  * Largest message the browser may send. The biggest real input is a 4KB raw line; without this the
@@ -120,6 +121,7 @@ export class WebServer {
 			const held = this.#socketsByIp.get(ip) ?? 0
 			if (held >= MAX_UI_SOCKETS_PER_IP || this.#socketsTotal >= MAX_UI_SOCKETS_TOTAL) {
 				this.#logger.warn({ held, total: this.#socketsTotal }, 'rejected ws upgrade: too many UI sockets')
+				telemetry.limitHit('ui-sockets')
 				socket.destroy()
 				return
 			}

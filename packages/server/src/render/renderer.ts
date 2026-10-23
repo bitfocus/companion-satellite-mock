@@ -3,6 +3,7 @@ import type { BitmapFormat } from '@satellite-mock/protocol'
 import { DEFAULT_BUTTON_STYLE, styleCacheKey, type ButtonStyle } from './buttonStyle.js'
 import { LruCache } from './lru.js'
 import { drawPattern } from './patterns.js'
+import { telemetry } from '../telemetry.js'
 
 export type Rotation = 0 | 90 | -90 | 180
 
@@ -61,11 +62,15 @@ export class ButtonRenderer {
 		const cached = this.#cache.get(key)
 		if (cached !== undefined) return typeof cached === 'string' ? cached : cached.toString('base64')
 
+		const started = performance.now()
 		const canvas = this.#draw(style, options.width, options.height, rotation)
+		// Timed to the point the encoded result is ready, so this is the whole cost of a cache miss.
+		const finish = () => telemetry.render(options.format, (performance.now() - started) / 1000)
 
 		if (options.format === 'rgb') {
 			const buffer = canvasToRgb(canvas)
 			this.#cache.set(key, buffer, buffer.length)
+			finish()
 			return buffer.toString('base64')
 		}
 
@@ -75,6 +80,7 @@ export class ButtonRenderer {
 		const mime = options.format === 'png' ? 'image/png' : 'image/webp'
 		const dataUrl = `data:${mime};base64,${encoded.toString('base64')}`
 		this.#cache.set(key, dataUrl, dataUrl.length)
+		finish()
 		return dataUrl
 	}
 

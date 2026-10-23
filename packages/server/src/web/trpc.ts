@@ -8,6 +8,7 @@ import { AddressBuckets } from '../limits.js'
 import { ChaosConfigSchema, DEFAULT_CHAOS } from '../chaos.js'
 import { MAX_BLACKOUT_MS } from '../blackout.js'
 import type { SatelliteServer } from '../satelliteServer.js'
+import { telemetry } from '../telemetry.js'
 
 export interface TrpcContext {
 	runtime: MockRuntime
@@ -35,6 +36,7 @@ const mutationBuckets = new AddressBuckets(60, 10)
 
 const rateLimited = t.middleware(({ ctx, next }) => {
 	if (!mutationBuckets.take(ctx.clientIp)) {
+		telemetry.limitHit('ui-mutation')
 		throw new TRPCError({ code: 'TOO_MANY_REQUESTS', message: 'Slow down' })
 	}
 	return next()

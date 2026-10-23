@@ -4,6 +4,7 @@ import { MetricsServer } from './metrics.js'
 import { MockRuntime } from './runtime.js'
 import { SatelliteServer } from './satelliteServer.js'
 import { WebServer } from './web/webServer.js'
+import { commandLabel, telemetry } from './telemetry.js'
 
 const config = loadConfig()
 const logger = createLogger(config)
@@ -11,15 +12,24 @@ const logger = createLogger(config)
 const runtime = new MockRuntime({ config, logger })
 const metrics = new MetricsServer(config, logger)
 
+telemetry.limitHit = (limit) => metrics.rateLimitRejections.inc({ limit })
+telemetry.claim = (result) => metrics.claimAttempts.inc({ result })
+telemetry.render = (format, seconds) => metrics.renderDuration.observe({ format }, seconds)
+
+const runtimeEvents = runtime.events()
 const satellite = new SatelliteServer({
 	config,
 	logger,
 	events: {
-		...runtime.events(),
+		...runtimeEvents,
+		onConnectionOpen: (session) => {
+			metrics.connectionsTotal.inc({ transport: 'ws' })
+			runtimeEvents.onConnectionOpen?.(session)
+		},
 		onLine: (session, direction, line) => {
 			// record() elides bitmap payloads and drops keepalives; see formatForTrace.
 			runtime.sessions.forConnection(session)?.record(direction, line)
-			metrics.messages.inc({ direction, command: line.split(' ')[0]?.toUpperCase() ?? 'UNKNOWN' })
+			metrics.messages.inc({ direction, command: commandLabel(line) })
 			metrics.bytes.inc({ direction }, Buffer.byteLength(line))
 		},
 	},
