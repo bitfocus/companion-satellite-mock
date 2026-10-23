@@ -114,6 +114,10 @@ Everything is set by environment variable. The ones you are likely to need:
 | `LOG_CLIENT_IPS`     | `1`                    | Log real client addresses alongside the hashed ones. `0` keeps only the hash. |
 | `COMPANION_VERSION`  | `5.1.0+satellite-mock` | Version string reported in `BEGIN`.                                           |
 
+A Grafana dashboard for the metrics is in [`grafana/satellite-mock.json`](grafana/satellite-mock.json);
+import it and pick your Prometheus data source. Prometheus has to reach the metrics port itself, so
+set `METRICS_BIND=0.0.0.0` (and `METRICS_TOKEN`) when it runs in another container.
+
 The abuse limits and timeouts (`MAX_*`, `IDLE_TIMEOUT_MS`, `SESSION_GRACE_MS` and others) are listed
 with their defaults in [`packages/server/src/config.ts`](packages/server/src/config.ts) and
 explained in [docs/security.md](docs/security.md).
