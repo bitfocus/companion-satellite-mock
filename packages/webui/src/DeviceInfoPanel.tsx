@@ -26,6 +26,16 @@ export function DeviceInfoPanel({ session }: { session: SessionSnapshot }) {
 					<dd>{session.device.supportsLockedState || 'not handled by client'}</dd>
 					<dt>Page changes</dt>
 					<dd>{session.device.canChangePage ?? 'not offered'}</dd>
+					<dt>Control events</dt>
+					<dd>{session.device.controlEvents.length ? session.device.controlEvents.join(', ') : 'none'}</dd>
+					<dt>Variables as</dt>
+					<dd>{session.device.variableEncoding}</dd>
+					<dt>Appearance</dt>
+					<dd>
+						{session.device.appearance
+							? `described (${Object.keys(session.device.appearance.controls).length} controls)`
+							: 'not described'}
+					</dd>
 					<dt>Keepalives</dt>
 					<dd>
 						{session.keepalives.in} in / {session.keepalives.out} out

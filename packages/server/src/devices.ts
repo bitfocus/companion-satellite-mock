@@ -1,4 +1,12 @@
-import type { BitmapFormat, SatelliteConfigFields, Surface, TransferableValue } from '@satellite-mock/protocol'
+import type {
+	BitmapFormat,
+	ControlEvent,
+	SatelliteConfigFields,
+	SatelliteSurfaceAppearance,
+	Surface,
+	TransferableValue,
+	VariableEncoding,
+} from '@satellite-mock/protocol'
 import type { SatelliteConnection } from './transport/types.js'
 
 /** A surface registered by a client. */
@@ -18,6 +26,12 @@ export interface Device {
 	readonly addedAt: number
 	/** Reported by the client via FIRMWARE-UPDATE-INFO. Displayed as inert text; never fetched. */
 	firmwareUpdateUrl: string | null
+	/** How `VARIABLE-VALUE` encodes values for this device (`VARIABLE_ENCODING`, 1.16). */
+	readonly variableEncoding: VariableEncoding
+	/** The `CONTROL-EVENT` types the client asked for (`CONTROL_EVENTS`, 1.17). */
+	readonly controlEvents: readonly ControlEvent[]
+	/** How to draw the face of the surface, from `DEVICE-APPEARANCE` (1.15); null until described. */
+	appearance: SatelliteSurfaceAppearance | null
 }
 
 /**

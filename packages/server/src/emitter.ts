@@ -1,4 +1,5 @@
 import {
+	buildBitmapEvictions,
 	buildBrightness,
 	buildDeviceConfig,
 	buildKeyState,
@@ -7,8 +8,10 @@ import {
 	buildSubState,
 	buildVariableValue,
 	convertXYToIndex,
+	encodeSatelliteVariableValue,
 	type SatelliteCapabilities,
 } from '@satellite-mock/protocol'
+import type { BitmapCache } from './bitmapCache.js'
 import type { Device } from './devices.js'
 import type { Subscription } from './events.js'
 import type { RenderBudget } from './render/budget.js'
@@ -30,6 +33,11 @@ export interface EmitterOptions {
 	onOverflow?: () => void
 	/** Called for every line sent, so drawing shows up in the session's protocol trace. */
 	trace?: (line: string) => void
+	/**
+	 * The bitmaps the client is caching on this connection (1.16), or null when it is not. A getter,
+	 * because the client can opt in, resize or purge at any time with `BITMAP-CACHE`.
+	 */
+	bitmapCache?: () => BitmapCache | null
 }
 
 /**
@@ -60,6 +68,7 @@ export class SurfaceEmitter {
 	readonly #rotation: Rotation
 	readonly #onOverflow: (() => void) | undefined
 	readonly #trace: ((line: string) => void) | undefined
+	readonly #bitmapCache: () => BitmapCache | null
 
 	/** Current style per control, so a partial update can be merged onto what is already shown. */
 	readonly #styles = new Map<string, ButtonStyle>()
@@ -90,6 +99,7 @@ export class SurfaceEmitter {
 		this.#rotation = options.rotation ?? 0
 		this.#onOverflow = options.onOverflow
 		this.#trace = options.trace
+		this.#bitmapCache = options.bitmapCache ?? (() => null)
 	}
 
 	#send(line: string): void {
@@ -142,7 +152,11 @@ export class SurfaceEmitter {
 		let pixels = 0
 		for (const controlId of pending) {
 			const bitmap = this.#device.surface.controls.get(controlId)?.style.bitmap
-			if (bitmap && this.#budget.canEverAfford(bitmap.w, bitmap.h)) pixels += bitmap.w * bitmap.h
+			if (!bitmap || !this.#budget.canEverAfford(bitmap.w, bitmap.h)) continue
+			// A bitmap the client already holds is sent as an id, so it costs nothing to draw or to send.
+			const cache = this.#bitmapCache()
+			if (cache?.has(this.#bitmapIdFor(controlId, this.styleOf(controlId)) ?? '')) continue
+			pixels += bitmap.w * bitmap.h
 		}
 		// Paid up front for the whole frame. A frame bigger than the entire budget can never be paid
 		// for at once, so that falls back to paying per key; with the burst sized to the surface it
@@ -173,6 +187,12 @@ export class SurfaceEmitter {
 				continue
 			}
 
+			// Before the KEY-STATE that needs the room, and in the same synchronous step as deciding it,
+			// so the client is never told to store a bitmap its cache has no space for.
+			if (args.evicted.length > 0) {
+				for (const line of buildBitmapEvictions(args.evicted)) this.#send(line)
+			}
+
 			this.#send(
 				buildKeyState({
 					deviceId: this.#device.id,
@@ -191,6 +211,17 @@ export class SurfaceEmitter {
 		if (deferred) this.#scheduleRetry()
 	}
 
+	#renderOptions(controlId: string) {
+		const bitmap = this.#device.surface.controls.get(controlId)?.style.bitmap
+		if (!bitmap) return undefined
+		return { width: bitmap.w, height: bitmap.h, format: this.#device.bitmapFormat, rotation: this.#rotation }
+	}
+
+	#bitmapIdFor(controlId: string, style: ButtonStyle): string | undefined {
+		const options = this.#renderOptions(controlId)
+		return options ? this.#renderer.bitmapId(style, options) : undefined
+	}
+
 	#buildArgs(controlId: string, style: ButtonStyle, prepaid: boolean) {
 		const control = this.#device.surface.controls.get(controlId)
 		if (!control) return undefined
@@ -202,15 +233,23 @@ export class SurfaceEmitter {
 		}
 
 		let bitmapDeferred = false
-		if (preset.bitmap) {
+		const evicted: string[] = []
+		const renderOptions = this.#renderOptions(controlId)
+		const cache = this.#bitmapCache()
+		const bitmapId = cache && renderOptions ? this.#renderer.bitmapId(style, renderOptions) : undefined
+		if (preset.bitmap && renderOptions && cache && bitmapId && cache.reference(bitmapId)) {
+			// The client holds it: the id alone tells it what to draw.
+			values.bitmapId = bitmapId
+		} else if (preset.bitmap && renderOptions) {
 			const affordable = this.#budget.canEverAfford(preset.bitmap.w, preset.bitmap.h)
 			if ((prepaid && affordable) || (!prepaid && this.#budget.tryConsume(preset.bitmap.w, preset.bitmap.h))) {
-				values.bitmap = this.#renderer.render(style, {
-					width: preset.bitmap.w,
-					height: preset.bitmap.h,
-					format: this.#device.bitmapFormat,
-					rotation: this.#rotation,
-				})
+				values.bitmap = this.#renderer.render(style, renderOptions)
+				// Null when it is too large for the client's whole budget, and then it is sent uncached.
+				const toEvict = cache && bitmapId ? cache.store(bitmapId, preset.bitmap.w, preset.bitmap.h) : null
+				if (toEvict && bitmapId) {
+					evicted.push(...toEvict)
+					values.bitmapId = bitmapId
+				}
 			} else if (affordable) {
 				// Momentarily over budget, but the bucket will refill enough to hold this frame. Defer
 				// the whole key and retry rather than sending it now without a bitmap: on a bitmap-only
@@ -232,7 +271,7 @@ export class SurfaceEmitter {
 			values.leds = sampleLedsToBuffer(style.gauge, preset.leds.segments, preset.leds.mode).toString('base64')
 		}
 
-		return { values, bitmapDeferred }
+		return { values, bitmapDeferred, evicted }
 	}
 
 	#scheduleFlush(): void {
@@ -288,11 +327,18 @@ export class SurfaceEmitter {
 		)
 	}
 
-	sendVariable(variable: string, value: string): void {
+	/**
+	 * Stream an output variable. A non-string value is sent as text to a client using the default
+	 * `string` encoding, and with its type intact to one that asked for `json` (1.16).
+	 */
+	sendVariable(variable: string, value: unknown): void {
 		// Only variables the client declared as outputs are streamed to it.
 		const declared = this.#device.variables.find((v) => v.id === variable && v.type === 'output')
 		if (!declared) return
-		this.#send(buildVariableValue(this.#device.id, variable, value))
+		const encoding = this.#device.variableEncoding
+		this.#send(
+			buildVariableValue(this.#device.id, variable, encodeSatelliteVariableValue(value, encoding), encoding)
+		)
 	}
 
 	sendDeviceConfig(config: Record<string, unknown>): void {
@@ -308,7 +354,8 @@ export function sendSubState(
 	style: ButtonStyle,
 	renderer: ButtonRenderer,
 	budget: RenderBudget,
-	capabilities: SatelliteCapabilities
+	capabilities: SatelliteCapabilities,
+	bitmapCache: BitmapCache | null = null
 ): void {
 	const preset = subscription.style
 	const values: Parameters<typeof buildSubState>[0]['values'] = {
@@ -316,12 +363,21 @@ export function sendSubState(
 		type: style.type,
 	}
 
-	if (preset.bitmap && budget.tryConsume(preset.bitmap.w, preset.bitmap.h)) {
-		values.bitmap = renderer.render(style, {
-			width: preset.bitmap.w,
-			height: preset.bitmap.h,
-			format: subscription.bitmapFormat,
-		})
+	if (preset.bitmap) {
+		const options = { width: preset.bitmap.w, height: preset.bitmap.h, format: subscription.bitmapFormat }
+		// Companion caches SUB-STATE bitmaps in the same per-connection cache as KEY-STATE ones.
+		const bitmapId = bitmapCache ? renderer.bitmapId(style, options) : undefined
+		if (bitmapCache && bitmapId && bitmapCache.reference(bitmapId)) {
+			values.bitmapId = bitmapId
+		} else if (budget.tryConsume(preset.bitmap.w, preset.bitmap.h)) {
+			values.bitmap = renderer.render(style, options)
+			const evicted =
+				bitmapCache && bitmapId ? bitmapCache.store(bitmapId, preset.bitmap.w, preset.bitmap.h) : null
+			if (evicted && bitmapId) {
+				for (const line of buildBitmapEvictions(evicted)) connection.send(line)
+				values.bitmapId = bitmapId
+			}
+		}
 	}
 	if (preset.colors) {
 		values.color = formatColor(style.bgColor, preset.colors)

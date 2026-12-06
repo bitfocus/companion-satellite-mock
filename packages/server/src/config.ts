@@ -77,7 +77,7 @@ export const ConfigSchema = z.object({
 	/** Session continuity: how long a disconnected session survives once nobody is watching it. */
 	SESSION_GRACE_MS: positive(10 * 60 * 1000),
 
-	COMPANION_VERSION: z.string().default('5.1.0+satellite-mock'),
+	COMPANION_VERSION: z.string().default('5.2.0+satellite-mock'),
 })
 
 export type Config = z.infer<typeof ConfigSchema>

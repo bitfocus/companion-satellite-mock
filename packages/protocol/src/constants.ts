@@ -20,6 +20,12 @@ export {
 	/** Bitmap encodings, in the order upstream advertises them. `rgb` is always the fallback. */
 	SATELLITE_BITMAP_FORMATS as BITMAP_FORMATS,
 	type SatelliteBitmapFormat as BitmapFormat,
+	/** Encodings of a variable VALUE (1.16): `string`, the default, or `json`. */
+	SATELLITE_VARIABLE_ENCODINGS as VARIABLE_ENCODINGS,
+	type SatelliteVariableEncoding as VariableEncoding,
+	/** Events a client can ask to be told about with `CONTROL_EVENTS` (1.17). */
+	SATELLITE_CONTROL_EVENTS as CONTROL_EVENTS,
+	type SatelliteControlEvent as ControlEvent,
 } from '@companion-app/satellite-protocol/constants'
 
 export const LEGACY_MAX_BUTTONS = 32
@@ -70,6 +76,11 @@ export const ERRORS = {
 	missingLocation: 'Missing LOCATION',
 	invalidLocation: 'Invalid LOCATION',
 	invalidStyle: 'Invalid STYLE',
+	invalidEncoding: 'Invalid ENCODING',
+	invalidValue: 'Invalid VALUE',
+	missingAppearance: 'Missing APPEARANCE',
+	invalidBytes: 'Invalid BYTES',
+	missingBitmapId: 'Missing BITMAP_ID',
 	lineTooLong: 'Line too long',
 } as const satisfies Record<string, string>
 

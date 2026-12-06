@@ -20,6 +20,8 @@ import type { Logger } from './logging.js'
 import { truncate } from './logging.js'
 import { TokenBucket } from './limits.js'
 import type { SatelliteConnection } from './transport/types.js'
+import type { BitmapCache } from './bitmapCache.js'
+import { ControlEventSender } from './controlEvents.js'
 import type { Device, DeviceRegistry } from './devices.js'
 import type { SatelliteEvents, Subscription } from './events.js'
 import { telemetry } from './telemetry.js'
@@ -78,6 +80,13 @@ export class SatelliteSession {
 	readonly duplicatePolicy: DuplicatePolicy
 	/** Subscriptions are per-connection, not per-device — they exist without any surface at all. */
 	readonly subscriptions = new Map<string, Subscription>()
+	/**
+	 * The bitmaps the client caches for this connection (1.16), or null until it opts in with
+	 * `BITMAP-CACHE`. Per connection, as in Companion: shared by every device and subscription on it.
+	 */
+	bitmapCache: BitmapCache | null = null
+	/** `CONTROL-EVENT` for presses on this connection's devices (1.17). */
+	readonly controlEvents = new ControlEventSender((line) => this.send(line))
 
 	readonly #config: Config
 	readonly #logger: Logger
@@ -140,6 +149,8 @@ export class SatelliteSession {
 		const removed = this.devices.removeAllFor(this.connection)
 		for (const device of removed) this.events.onDeviceRemoved?.(this, device)
 		this.subscriptions.clear()
+		this.controlEvents.clear()
+		this.bitmapCache = null
 		return removed
 	}
 
@@ -159,6 +170,11 @@ export class SatelliteSession {
 		this.send(buildBegin(this.capabilities, handshake))
 		const caps = buildCaps(this.capabilities, handshake)
 		if (caps) this.send(caps)
+	}
+
+	/** The longest line this connection accepts, which bounds any single parameter. */
+	get maxLineBytes(): number {
+		return this.#config.MAX_LINE_BYTES
 	}
 
 	get lastReceivedAt(): number {

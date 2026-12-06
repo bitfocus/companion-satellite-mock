@@ -58,6 +58,9 @@ function renderOn(keysTotal: number, keysPerRow: number) {
 		configFields: undefined,
 		addedAt: Date.now(),
 		firmwareUpdateUrl: null,
+		variableEncoding: 'string',
+		controlEvents: [],
+		appearance: null,
 	}
 
 	const emitter = new SurfaceEmitter({

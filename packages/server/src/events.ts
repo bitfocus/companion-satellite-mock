@@ -53,7 +53,10 @@ export interface SatelliteEvents {
 	onKeyPress?: (session: SatelliteSession, device: Device, controlId: string, pressed: boolean) => void
 	onKeyRotate?: (session: SatelliteSession, device: Device, controlId: string, delta: number) => void
 	onPincodeKey?: (session: SatelliteSession, device: Device, digit: number) => void
-	onVariableValue?: (session: SatelliteSession, device: Device, variable: string, value: string) => void
+	/** `value` is a string unless the client sent it with `ENCODING=json` (1.16), when it is any JSON value. */
+	onVariableValue?: (session: SatelliteSession, device: Device, variable: string, value: unknown) => void
+	/** The client described the face of its surface with `DEVICE-APPEARANCE`; it is on `device.appearance`. */
+	onDeviceAppearance?: (session: SatelliteSession, device: Device) => void
 	onFirmwareUpdateInfo?: (session: SatelliteSession, device: Device, url: string | null) => void
 	onChangePage?: (session: SatelliteSession, device: Device, forward: boolean) => void
 	onSubscriptionAdded?: (session: SatelliteSession, subscription: Subscription) => void

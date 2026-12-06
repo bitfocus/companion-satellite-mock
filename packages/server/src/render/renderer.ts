@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { createCanvas, type Canvas, type SKRSContext2D } from '@napi-rs/canvas'
 import type { BitmapFormat } from '@satellite-mock/protocol'
 import { DEFAULT_BUTTON_STYLE, styleCacheKey, type ButtonStyle } from './buttonStyle.js'
@@ -82,6 +83,22 @@ export class ButtonRenderer {
 		this.#cache.set(key, dataUrl, dataUrl.length)
 		finish()
 		return dataUrl
+	}
+
+	/**
+	 * The id a client caches this render under (API 1.16): a short hash of everything that changes the
+	 * bitmap's contents, as Companion's `computeBitmapId` is. Identical renders share an id, which is
+	 * what makes caching worthwhile — every unpressed key of one colour is one bitmap.
+	 */
+	bitmapId(unbounded: ButtonStyle, options: RenderOptions): string {
+		const key = styleCacheKey(
+			boundText(unbounded),
+			options.width,
+			options.height,
+			options.format,
+			options.rotation ?? 0
+		)
+		return createHash('sha1').update(key).digest('base64url').slice(0, 16)
 	}
 
 	/** Raw RGB bytes, for tests and for anything that needs the buffer rather than base64. */

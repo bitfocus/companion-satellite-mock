@@ -12,6 +12,7 @@ import { ConnectionPanel } from './ConnectionPanel.js'
 import { DeviceInfoPanel, SignalsPanel } from './DeviceInfoPanel.js'
 import { DeviceConfigPanel } from './DeviceConfigPanel.js'
 import type { ConfigField } from './DeviceConfigPanel.js'
+import type { SurfaceAppearance } from './surface/resolveSurfaceView.js'
 
 export interface ControlTile {
 	id: string
@@ -33,6 +34,8 @@ export interface ControlTile {
 		textStyle: boolean
 		leds: { segments: number; mode: string } | null
 	}
+	/** One CSS colour per led segment, as last sent; null when the client asked for no leds on this control */
+	leds: string[] | null
 }
 
 export interface SessionSnapshot {
@@ -57,6 +60,11 @@ export interface SessionSnapshot {
 		configValues: Record<string, string | number | boolean>
 		firmwareUpdateUrl: string | null
 		controls: { id: string; row: number; column: number }[]
+		/** The face the client described with DEVICE-APPEARANCE, or null when it described none */
+		appearance: SurfaceAppearance | null
+		/** The CONTROL-EVENT types the client asked for in ADD-DEVICE */
+		controlEvents: ('press' | 'hold')[]
+		variableEncoding: 'string' | 'json'
 	} | null
 	scenario: { id: string; name: string } | null
 	keepalives: { in: number; out: number; lastAt: number | null }
@@ -232,7 +240,11 @@ function SessionView({ sessionId, onLeave }: { sessionId: string; onLeave: () =>
 
 			<TabPanel id="surface" tab={tab}>
 				<div className="split">
-					<SurfaceMirror tiles={tiles} gridSize={session.device?.gridSize ?? { rows: 0, columns: 0 }} />
+					<SurfaceMirror
+						tiles={tiles}
+						gridSize={session.device?.gridSize ?? { rows: 0, columns: 0 }}
+						appearance={session.device?.appearance ?? null}
+					/>
 					<ScenarioPanel session={session} />
 				</div>
 			</TabPanel>

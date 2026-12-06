@@ -9,6 +9,7 @@ import { ChaosConfigSchema, DEFAULT_CHAOS } from '../chaos.js'
 import { MAX_BLACKOUT_MS } from '../blackout.js'
 import type { SatelliteServer } from '../satelliteServer.js'
 import { telemetry } from '../telemetry.js'
+import { sampleLedsToBuffer } from '../render/leds.js'
 
 export interface TrpcContext {
 	runtime: MockRuntime
@@ -92,6 +93,10 @@ function sessionSnapshot(runtime: MockRuntime, sessionId: string) {
 					configValues: runtime.configValuesFor(device.id),
 					// Inert text. Displayed, never fetched, never linkified — docs/security.md.
 					firmwareUpdateUrl: device.firmwareUpdateUrl,
+					// Body image included: it is bounded by the line limit, and the face cannot be drawn without it.
+					appearance: device.appearance,
+					controlEvents: device.controlEvents,
+					variableEncoding: device.variableEncoding,
 					controls: [...device.surface.controls.values()].map((control) => ({
 						id: control.id,
 						row: control.row,
@@ -126,11 +131,22 @@ function surfaceSnapshot(runtime: MockRuntime, deviceId: string) {
 			height: control.style.bitmap?.h ?? 72,
 			format: 'png',
 		})
+		// The colour of each LED as the device was told to light it, so the face can draw the ring.
+		const ledConfig = control.style.leds
+		const leds =
+			ledConfig && style.gauge !== undefined
+				? [...chunks(sampleLedsToBuffer(style.gauge, ledConfig.segments, ledConfig.mode), 3)].map(
+						([r = 0, g = 0, b = 0]) => `#${((r << 16) | (g << 8) | b).toString(16).padStart(6, '0')}`
+					)
+				: ledConfig
+					? Array<string>(ledConfig.segments).fill('#000000')
+					: null
 		return {
 			id: control.id,
 			row: control.row,
 			column: control.column,
 			preview,
+			leds,
 			style: {
 				bgColor: style.bgColor,
 				textColor: style.textColor,
@@ -148,6 +164,10 @@ function surfaceSnapshot(runtime: MockRuntime, deviceId: string) {
 			},
 		}
 	})
+}
+
+function* chunks(buffer: Buffer, size: number): Generator<Buffer> {
+	for (let i = 0; i + size <= buffer.length; i += size) yield buffer.subarray(i, i + size)
 }
 
 const poll = async function* <T>(read: () => T, signal: AbortSignal, intervalMs: number) {

@@ -398,7 +398,7 @@ describe('input commands', () => {
 	})
 
 	it('echoes the variable name on SET-VARIABLE-VALUE and decodes the payload', async () => {
-		let received: [string, string] | undefined
+		let received: [string, unknown] | undefined
 		const { url } = await startServer({}, { events: { onVariableValue: (_s, _d, k, v) => (received = [k, v]) } })
 		const client = await connect(url)
 		client.send(ADD)
@@ -477,5 +477,225 @@ describe('subscriptions', () => {
 
 		client.send('ADD-SUB SUBID=a LOCATION=1/1/1')
 		expect(await client.waitFor('ADD-SUB')).toBe('ADD-SUB ERROR MESSAGE="Subscriptions not enabled"')
+	})
+})
+
+const b64 = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64')
+
+describe('DEVICE-APPEARANCE (1.15)', () => {
+	const face = (controls: Record<string, unknown>) =>
+		b64({ size: { width: 100, height: 50 }, bodyColor: '#222222', controls })
+	const MANIFEST = b64({
+		stylePresets: { default: { bitmap: { w: 72, h: 72 } } },
+		controls: { a: { row: 0, column: 0 }, b: { row: 0, column: 1 } },
+	})
+
+	async function withManifestDevice(query = '') {
+		const { url, server } = await startServer()
+		const client = await connect(url, query)
+		client.send(`${ADD} LAYOUT_MANIFEST="${MANIFEST}"`)
+		await client.waitFor('ADD-DEVICE OK')
+		client.lines.length = 0
+		return { client, server }
+	}
+
+	it('stores an appearance that places every control', async () => {
+		const { client, server } = await withManifestDevice()
+		const controls = {
+			a: { x: 0, y: 0, width: 40, height: 40 },
+			b: { x: 50, y: 0, width: 40, height: 40, kind: 'encoder' },
+		}
+		client.send(`DEVICE-APPEARANCE DEVICEID=dev1 APPEARANCE="${face(controls)}"`)
+		expect(await client.waitFor('DEVICE-APPEARANCE')).toBe('DEVICE-APPEARANCE OK DEVICEID="dev1"')
+		expect(server.devices.get('dev1')?.appearance?.controls['b']?.kind).toBe('encoder')
+	})
+
+	it('refuses one that leaves a control out, naming it', async () => {
+		const { client, server } = await withManifestDevice()
+		client.send(
+			`DEVICE-APPEARANCE DEVICEID=dev1 APPEARANCE="${face({ a: { x: 0, y: 0, width: 40, height: 40 } })}"`
+		)
+		expect(await client.waitFor('DEVICE-APPEARANCE')).toBe(
+			'DEVICE-APPEARANCE ERROR DEVICEID="dev1" MESSAGE="Invalid APPEARANCE: it is missing controls: b"'
+		)
+		expect(server.devices.get('dev1')?.appearance).toBeNull()
+	})
+
+	it('reports a missing, undecodable or invalid appearance on one line', async () => {
+		const { client } = await withManifestDevice()
+		client.send('DEVICE-APPEARANCE DEVICEID=dev1')
+		expect(await client.waitFor('DEVICE-APPEARANCE')).toBe(
+			'DEVICE-APPEARANCE ERROR DEVICEID="dev1" MESSAGE="Missing APPEARANCE"'
+		)
+		client.lines.length = 0
+		client.send('DEVICE-APPEARANCE DEVICEID=dev1 APPEARANCE="!!!"')
+		expect(await client.waitFor('DEVICE-APPEARANCE')).toBe(
+			'DEVICE-APPEARANCE ERROR DEVICEID="dev1" MESSAGE="Invalid APPEARANCE: it is not base64 encoded JSON"'
+		)
+		client.lines.length = 0
+		client.send(`DEVICE-APPEARANCE DEVICEID=dev1 APPEARANCE="${b64({ size: {} })}"`)
+		expect(await client.waitFor('DEVICE-APPEARANCE')).toMatch(
+			/^DEVICE-APPEARANCE ERROR DEVICEID="dev1" MESSAGE="Invalid APPEARANCE: [^\n]+"$/
+		)
+	})
+
+	it('does not exist before 1.15', async () => {
+		const { client } = await withManifestDevice('?api=1.14.0')
+		client.send(`DEVICE-APPEARANCE DEVICEID=dev1 APPEARANCE="${face({})}"`)
+		expect(await client.waitFor('ERROR')).toBe('ERROR MESSAGE="Unknown command: DEVICE-APPEARANCE"')
+	})
+})
+
+describe('variable encoding (1.16)', () => {
+	async function withVariables(query = '', extra = '') {
+		let received: unknown
+		const { url } = await startServer({}, { events: { onVariableValue: (_s, _d, _k, v) => (received = v) } })
+		const client = await connect(url, query)
+		client.send(`${ADD} ${extra}`)
+		await client.waitFor('ADD-DEVICE OK')
+		client.lines.length = 0
+		return { client, received: () => received }
+	}
+
+	it('decodes ENCODING=json with its type intact', async () => {
+		const { client, received } = await withVariables()
+		client.send(`SET-VARIABLE-VALUE DEVICEID=dev1 VARIABLE=v VALUE="${b64({ n: 1 })}" ENCODING=json`)
+		await client.waitFor('SET-VARIABLE-VALUE OK')
+		expect(received()).toEqual({ n: 1 })
+	})
+
+	it('rejects an unknown ENCODING and a VALUE that is not JSON', async () => {
+		const { client } = await withVariables()
+		client.send('SET-VARIABLE-VALUE DEVICEID=dev1 VARIABLE=v VALUE="aGk=" ENCODING=xml')
+		expect(await client.waitFor('SET-VARIABLE-VALUE')).toBe(
+			'SET-VARIABLE-VALUE ERROR DEVICEID="dev1" MESSAGE="Invalid ENCODING"'
+		)
+		client.lines.length = 0
+		client.send('SET-VARIABLE-VALUE DEVICEID=dev1 VARIABLE=v VALUE="aGk=" ENCODING=json')
+		expect(await client.waitFor('SET-VARIABLE-VALUE')).toBe(
+			'SET-VARIABLE-VALUE ERROR DEVICEID="dev1" MESSAGE="Invalid VALUE"'
+		)
+	})
+
+	it('ignores ENCODING before 1.16, taking the value as text', async () => {
+		const { client, received } = await withVariables('?api=1.15.0')
+		client.send('SET-VARIABLE-VALUE DEVICEID=dev1 VARIABLE=v VALUE="aGk=" ENCODING=xml')
+		await client.waitFor('SET-VARIABLE-VALUE OK')
+		expect(received()).toBe('hi')
+	})
+
+	it('records VARIABLE_ENCODING from ADD-DEVICE, defaulting to string', async () => {
+		const { url, server } = await startServer()
+		const client = await connect(url)
+		client.send(`${ADD} VARIABLE_ENCODING=json`)
+		client.send('ADD-DEVICE DEVICEID=dev2 PRODUCT_NAME=x VARIABLE_ENCODING=yaml')
+		await client.waitForCount(/^ADD-DEVICE OK/, 2)
+		expect(server.devices.get('dev1')?.variableEncoding).toBe('json')
+		expect(server.devices.get('dev2')?.variableEncoding).toBe('string')
+	})
+})
+
+describe('BITMAP-CACHE and BITMAP-COST (1.16)', () => {
+	async function cached(query = '') {
+		const { url } = await startServer()
+		const client = await connect(url, query)
+		return client
+	}
+
+	it('opts in, resizes and purges', async () => {
+		const client = await cached()
+		client.send('BITMAP-CACHE BYTES=1000000')
+		expect(await client.waitFor('BITMAP-CACHE')).toBe('BITMAP-CACHE OK BYTES=1000000')
+		client.lines.length = 0
+		client.send('BITMAP-CACHE BYTES=500')
+		expect(await client.waitFor('BITMAP-CACHE')).toBe('BITMAP-CACHE OK BYTES=500')
+		client.lines.length = 0
+		// As Companion: a purge with a cache in place tells the client to drop everything, held or not.
+		client.send('BITMAP-CACHE BYTES=0')
+		await client.waitFor('BITMAP-CACHE')
+		expect(client.received).toEqual(['BITMAP-EVICT ALL=1', 'BITMAP-CACHE OK BYTES=0'])
+	})
+
+	it.each(['', 'BYTES=', 'BYTES=-1', 'BYTES=1.5', 'BYTES=0x10', 'BYTES=" 1"'])('rejects %j', async (bytes) => {
+		const client = await cached()
+		client.send(`BITMAP-CACHE ${bytes}`)
+		expect(await client.waitFor('BITMAP-CACHE')).toBe('BITMAP-CACHE ERROR MESSAGE="Invalid BYTES"')
+	})
+
+	it('answers BITMAP-COST only with errors', async () => {
+		const client = await cached()
+		client.send('BITMAP-COST BYTES=10')
+		expect(await client.waitFor('BITMAP-COST')).toBe('BITMAP-COST ERROR MESSAGE="Missing BITMAP_ID"')
+		client.lines.length = 0
+		client.send('BITMAP-COST BITMAP_ID=abc BYTES=x')
+		expect(await client.waitFor('BITMAP-COST')).toBe('BITMAP-COST ERROR MESSAGE="Invalid BYTES"')
+		client.lines.length = 0
+		client.send('BITMAP-COST BITMAP_ID=abc BYTES=10')
+		await settle()
+		expect(client.received).toEqual([])
+	})
+
+	it('does not exist before 1.16', async () => {
+		const client = await cached('?api=1.15.0')
+		client.send('BITMAP-CACHE BYTES=100')
+		expect(await client.waitFor('ERROR')).toBe('ERROR MESSAGE="Unknown command: BITMAP-CACHE"')
+	})
+})
+
+describe('CONTROL-EVENT (1.17)', () => {
+	async function withEvents(extra: string, query = '') {
+		const { url, server } = await startServer()
+		const client = await connect(url, query)
+		client.send(`${ADD} ${extra}`)
+		await client.waitFor('ADD-DEVICE OK')
+		client.lines.length = 0
+		return { client, server }
+	}
+
+	it('sends press after the KEY-PRESS OK, and nothing for the release', async () => {
+		const { client } = await withEvents('CONTROL_EVENTS=press')
+		client.send('KEY-PRESS DEVICEID=dev1 KEY=9 PRESSED=1')
+		client.send('KEY-PRESS DEVICEID=dev1 KEY=9 PRESSED=0')
+		await client.waitForCount('KEY-PRESS OK', 2)
+		await settle()
+		expect(client.received).toEqual([
+			'KEY-PRESS OK DEVICEID="dev1"',
+			'CONTROL-EVENT DEVICEID="dev1" KEY=9 EVENT="press"',
+			'KEY-PRESS OK DEVICEID="dev1"',
+		])
+	})
+
+	it('sends hold once a key stays down, by CONTROLID on a manifest surface', async () => {
+		const manifest = b64({ stylePresets: { default: {} }, controls: { knob: { row: 0, column: 0 } } })
+		const { client } = await withEvents(`LAYOUT_MANIFEST="${manifest}" CONTROL_EVENTS="hold,sparkle"`)
+		client.send('KEY-PRESS DEVICEID=dev1 CONTROLID=knob PRESSED=1')
+		expect(await client.waitFor('CONTROL-EVENT', 2000)).toBe(
+			'CONTROL-EVENT DEVICEID="dev1" CONTROLID="knob" EVENT="hold"'
+		)
+		// Only hold was asked for; the unknown event is dropped rather than refused.
+		expect(client.received.filter((l) => l.startsWith('CONTROL-EVENT'))).toHaveLength(1)
+	})
+
+	it('cancels the hold when the key is released first', async () => {
+		const { client } = await withEvents('CONTROL_EVENTS=hold')
+		client.send('KEY-PRESS DEVICEID=dev1 KEY=0 PRESSED=1')
+		client.send('KEY-PRESS DEVICEID=dev1 KEY=0 PRESSED=0')
+		await client.waitForCount('KEY-PRESS OK', 2)
+		await new Promise((resolve) => setTimeout(resolve, 700))
+		expect(client.received.some((l) => l.startsWith('CONTROL-EVENT'))).toBe(false)
+	})
+
+	it('sends nothing to a client that did not ask, or before 1.17', async () => {
+		for (const [extra, query] of [
+			['', ''],
+			['CONTROL_EVENTS=press', '?api=1.16.0'],
+		] as const) {
+			const { client, server } = await withEvents(extra, query)
+			client.send('KEY-PRESS DEVICEID=dev1 KEY=0 PRESSED=1')
+			await client.waitFor('KEY-PRESS OK')
+			await settle()
+			expect(client.received.some((l) => l.startsWith('CONTROL-EVENT'))).toBe(false)
+			expect(server.devices.get('dev1')?.controlEvents).toEqual([])
+		}
 	})
 })

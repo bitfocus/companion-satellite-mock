@@ -2,7 +2,7 @@
 
 **The spec is [companion.free/for-developers/Satellite-API](https://companion.free/for-developers/Satellite-API)**
 (source: [`bitfocus/website/for-developers/Satellite-API.md`](https://github.com/bitfocus/website/blob/main/for-developers/Satellite-API.md)).
-It is current, complete and covers API 1.14. Read it for the protocol; do not duplicate it here.
+It covers API 1.14; 1.15–1.17 are described in the Companion source and in `@companion-app/satellite-protocol`'s changelog (its `constants` module). Read it for the protocol; do not duplicate it here.
 
 This file holds only what the spec reasonably leaves out but a _server_ reimplementation must match:
 wire quirks, exact bounds, exact error strings, liveness timing, and the version→capability matrix
@@ -92,7 +92,11 @@ Stable, and worth asserting on verbatim:
 `Missing DIRECTION` · `Missing VARIABLE` · `Missing VALUE` · `Missing UPDATE_URL` ·
 `Subscriptions not enabled` · `Missing SUBID` · `Invalid SUBID` · `SUBID already in use` ·
 `Unknown SUBID` · `Missing LOCATION` · `Invalid LOCATION` · `Invalid STYLE` · `Line too long` ·
-`Unknown command: X`
+`Missing APPEARANCE` · `Invalid APPEARANCE: <reason>` · `Invalid ENCODING` · `Invalid VALUE` ·
+`Invalid BYTES` · `Missing BITMAP_ID` · `Unknown command: X`
+
+`Invalid APPEARANCE` carries a reason: `it is not base64 encoded JSON`, `it is missing controls: a, b`,
+or zod's own description of what failed the schema, folded onto one line.
 
 ## 4. Liveness
 
@@ -132,6 +136,21 @@ is exactly why the mock's framing chaos tool (split/coalesce) is high value.
   deadzone segments are black. An absent `LEDS` field means "all off", not "unchanged".
 - **`CHANGE-PAGE` is silently ignored** when the user has disabled page changes for the surface —
   Companion always answers `OK`.
+- **`DEVICE-APPEARANCE` is all or nothing.** One that does not place every control of the layout
+  is refused whole. It applies to legacy surfaces too, whose control ids are `row/column`.
+- **`BITMAP-CACHE BYTES=0` purges**, and sends `BITMAP-EVICT ALL=1` first whenever a cache existed —
+  even an empty one. A resize that evicts everything also says `ALL=1` rather than listing ids.
+  **`BITMAP-COST` is never answered** except with an error. The server decides what the client holds,
+  so a `BITMAP_ID` alone on a `KEY-STATE`/`SUB-STATE` never refers to a bitmap the client lacks.
+  _The mock caps the budget at 256 MiB_, and does not apply Companion's animation heuristic (it has no
+  animations, only scenarios redrawing).
+- **`ENCODING` and `VARIABLE_ENCODING` are ignored before 1.16**, and an unknown `VARIABLE_ENCODING`
+  means `string`; only an unknown `ENCODING` on `SET-VARIABLE-VALUE` is an error.
+  `VARIABLE-VALUE` carries `ENCODING=json` only to a device that opted in.
+- **`CONTROL-EVENT` follows the `KEY-PRESS OK`**, as Companion replies before running actions. One
+  `press` per physical press; the release sends nothing. Unknown names in `CONTROL_EVENTS` are dropped.
+  _The mock has no buttons_, so it behaves as though every control had a press group and a
+  run-while-held group: `press` on every key-down, and `hold` once a key stays down 500 ms.
 - **`FIRMWARE-UPDATE-INFO` produces nothing on the wire but the `OK`.** Companion just shows an
   indicator in its own UI. The mock's web UI is therefore the _only_ place a client author can
   confirm it was sent correctly, so it must be reported there prominently.
@@ -160,6 +179,9 @@ Drives `capabilitiesFor()` and the `?api=` URL option. Companion-version column 
 | 1.12.0 | v5.0+     | `BITMAP_FORMATS` in `CAPS`, `BITMAP_FORMAT` on `ADD-DEVICE`/`ADD-SUB`                                                                                    |
 | 1.13.0 | v5.1+     | `leds` style preset, `LEDS` arg (no `CAPS` flag — gated on `ApiVersion` alone)                                                                           |
 | 1.14.0 | v5.1+     | signed multi-step `DIRECTION`, `ROTARY_AMOUNT` in `CAPS`                                                                                                 |
+| 1.15.0 | v5.2+     | `DEVICE-APPEARANCE`                                                                                                                                      |
+| 1.16.0 | v5.2+     | `BITMAP_CACHE` in `CAPS`, `BITMAP-CACHE`/`BITMAP-COST`/`BITMAP-EVICT`, `BITMAP_ID`; `ENCODING`/`VARIABLE_ENCODING` for JSON variable values              |
+| 1.17.0 | v5.2+     | `CONTROL_EVENTS` on `ADD-DEVICE`, `CONTROL-EVENT`                                                                                                        |
 
 Selecting an API version in the UI must therefore change real behaviour: at 1.6.0 the mock sends no
 `CAPS` at all, no `LOCATION`, no `LEDS`, rejects `ADD-SUB`, streams `rgb` only, and clamps rotation

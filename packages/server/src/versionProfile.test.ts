@@ -46,7 +46,7 @@ describe('version selection', () => {
 	it('advertises the latest version by default', async () => {
 		const { base } = await startStack()
 		const client = await connect(base)
-		expect((await client.waitFor('BEGIN')).params.ApiVersion).toBe('1.14.0')
+		expect((await client.waitFor('BEGIN')).params.ApiVersion).toBe('1.17.0')
 		await client.waitFor('CAPS')
 	})
 
@@ -68,7 +68,7 @@ describe('version selection', () => {
 	it('falls back to the latest for an unknown version, rather than inventing one', async () => {
 		const { base } = await startStack()
 		const client = await connect(`${base}?api=99.0.0`)
-		expect((await client.waitFor('BEGIN')).params.ApiVersion).toBe('1.14.0')
+		expect((await client.waitFor('BEGIN')).params.ApiVersion).toBe('1.17.0')
 	})
 
 	it('rejects commands the selected version predates', async () => {

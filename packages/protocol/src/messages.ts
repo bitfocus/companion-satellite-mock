@@ -1,4 +1,4 @@
-import type { BitmapFormat } from './constants.js'
+import type { BitmapFormat, ControlEvent, VariableEncoding } from './constants.js'
 import { serialiseMessage, type MessageArgs, type SerialiseOptions } from './serialise.js'
 import type { SatelliteCapabilities } from './versions.js'
 import type { SatelliteControlStylePreset } from '@companion-app/satellite-protocol/schemas'
@@ -27,6 +27,11 @@ export interface ControlStyleValues {
 	fontSize?: number | 'auto'
 	/** Base64 of packed RGB, one triple per segment. Always raw RGB, regardless of bitmap format. */
 	leds?: string
+	/**
+	 * The id of the bitmap in the client's cache (1.16). Sent alongside `bitmap` to tell the client to
+	 * store it, or alone to tell it to draw the one it already holds.
+	 */
+	bitmapId?: string
 }
 
 export const encodeBase64 = (value: string): string => Buffer.from(value, 'utf8').toString('base64')
@@ -99,6 +104,11 @@ export function buildStyleArgs(
 		args['LEDS'] = values.leds
 	}
 
+	// Last, as Companion appends it after every other style argument.
+	if (preset.bitmap && caps.bitmapCache && values.bitmapId !== undefined) {
+		args['BITMAP_ID'] = values.bitmapId
+	}
+
 	return args
 }
 
@@ -137,6 +147,7 @@ export function buildCaps(caps: SatelliteCapabilities, options: HandshakeOptions
 	const formats = options.bitmapFormats ?? caps.bitmapFormats
 	if (caps.bitmapFormats.length > 1) args['BITMAP_FORMATS'] = formats.join(',')
 	if (caps.rotaryAmount) args['ROTARY_AMOUNT'] = true
+	if (caps.bitmapCache) args['BITMAP_CACHE'] = true
 
 	return serialiseMessage('CAPS', null, null, args, options)
 }
@@ -196,13 +207,57 @@ export const buildKeysClear = (deviceId: string, options?: SerialiseOptions): st
 export const buildBrightness = (deviceId: string, value: number, options?: SerialiseOptions): string =>
 	serialiseMessage('BRIGHTNESS', null, deviceId, { VALUE: value }, options)
 
+/**
+ * `VARIABLE-VALUE`. `value` is the text already encoded for the device's negotiated encoding (see
+ * `encodeSatelliteVariableValue`); `ENCODING` is only sent for `json`, as older clients don't know it.
+ */
 export const buildVariableValue = (
 	deviceId: string,
 	variable: string,
 	value: string,
+	encoding: VariableEncoding = 'string',
 	options?: SerialiseOptions
 ): string =>
-	serialiseMessage('VARIABLE-VALUE', null, deviceId, { VARIABLE: variable, VALUE: encodeBase64(value) }, options)
+	serialiseMessage(
+		'VARIABLE-VALUE',
+		null,
+		deviceId,
+		{ VARIABLE: variable, VALUE: encodeBase64(value), ...(encoding === 'json' ? { ENCODING: 'json' } : {}) },
+		options
+	)
+
+export interface ControlEventOptions extends SerialiseOptions {
+	deviceId: string
+	/** Legacy mode: the flat key index. Advanced mode: the manifest control id. Exactly one. */
+	key?: number
+	controlId?: string
+	event: ControlEvent
+}
+
+/** `CONTROL-EVENT` (1.17): a press of the control ran actions, or a run-while-held group fired. */
+export function buildControlEvent(options: ControlEventOptions): string {
+	const target: MessageArgs =
+		options.controlId !== undefined ? { CONTROLID: options.controlId } : { KEY: options.key ?? 0 }
+	return serialiseMessage('CONTROL-EVENT', null, options.deviceId, { ...target, EVENT: options.event }, options)
+}
+
+/** Companion's cap on ids per `BITMAP-EVICT`, keeping the line well within the length limit. */
+export const MAX_EVICT_IDS_PER_MESSAGE = 1000
+
+/**
+ * `BITMAP-EVICT` (1.16): the client must drop these bitmaps from its cache, or all of them.
+ * Returns one line per batch of ids, as Companion splits a long list over several messages.
+ */
+export function buildBitmapEvictions(ids: readonly string[] | 'all', options?: SerialiseOptions): string[] {
+	if (ids === 'all') return [serialiseMessage('BITMAP-EVICT', null, null, { ALL: true }, options)]
+
+	const lines: string[] = []
+	for (let i = 0; i < ids.length; i += MAX_EVICT_IDS_PER_MESSAGE) {
+		const batch = ids.slice(i, i + MAX_EVICT_IDS_PER_MESSAGE).join(',')
+		lines.push(serialiseMessage('BITMAP-EVICT', null, null, { BITMAP_IDS: batch }, options))
+	}
+	return lines
+}
 
 export const buildDeviceConfig = (
 	deviceId: string,

@@ -61,8 +61,10 @@ describe('SatelliteServer', () => {
 		await opened
 		await waitFor(() => lines.length >= 2)
 
-		expect(lines[0]).toMatch(/^BEGIN CompanionVersion=".+" ApiVersion="1\.14\.0" $/)
-		expect(lines[1]).toMatch(/^CAPS SUBSCRIPTIONS=1 NONSQUARE=1 BITMAP_FORMATS="rgb,png,webp" ROTARY_AMOUNT=1 $/)
+		expect(lines[0]).toMatch(/^BEGIN CompanionVersion=".+" ApiVersion="1\.17\.0" $/)
+		expect(lines[1]).toMatch(
+			/^CAPS SUBSCRIPTIONS=1 NONSQUARE=1 BITMAP_FORMATS="rgb,png,webp" ROTARY_AMOUNT=1 BITMAP_CACHE=1 $/
+		)
 	})
 
 	it('answers PING with the payload echoed raw', async () => {

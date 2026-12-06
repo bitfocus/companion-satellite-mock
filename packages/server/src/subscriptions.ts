@@ -55,7 +55,15 @@ export class SubscriptionPages {
 		for (const session of sessions) {
 			for (const subscription of session.subscriptions.values()) {
 				if (locationKey(subscription) !== key) continue
-				sendSubState(session.connection, subscription, style, this.renderer, this.budget, session.capabilities)
+				sendSubState(
+					session.connection,
+					subscription,
+					style,
+					this.renderer,
+					this.budget,
+					session.capabilities,
+					session.bitmapCache
+				)
 				notified++
 			}
 		}

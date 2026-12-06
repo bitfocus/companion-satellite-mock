@@ -112,7 +112,7 @@ Everything is set by environment variable. The ones you are likely to need:
 | `METRICS_TOKEN`      | unset                  | Require `Authorization: Bearer <token>` for metrics.                          |
 | `LOG_LEVEL`          | `info`                 | pino log level.                                                               |
 | `LOG_CLIENT_IPS`     | `1`                    | Log real client addresses alongside the hashed ones. `0` keeps only the hash. |
-| `COMPANION_VERSION`  | `5.1.0+satellite-mock` | Version string reported in `BEGIN`.                                           |
+| `COMPANION_VERSION`  | `5.2.0+satellite-mock` | Version string reported in `BEGIN`.                                           |
 
 A Grafana dashboard for the metrics is in [`grafana/satellite-mock.json`](grafana/satellite-mock.json);
 import it and pick your Prometheus data source. Prometheus has to reach the metrics port itself, so

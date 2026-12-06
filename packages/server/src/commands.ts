@@ -1,10 +1,12 @@
 import {
+	buildBitmapEvictions,
 	buildErrorResponse,
 	buildOk,
 	buildSubState,
 	buildSurface,
 	controlAt,
 	decodeBase64,
+	decodeSatelliteVariableValue,
 	ERRORS,
 	ID_PATTERN,
 	isFalsey,
@@ -12,17 +14,23 @@ import {
 	layoutFromLegacyParams,
 	LOCATION_PATTERN,
 	parseBitmapFormat,
+	parseByteCount,
 	parseKeyParam,
 	parseRotationDelta,
+	parseSatelliteControlEvents,
+	parseSatelliteVariableEncoding,
 	parseStringParamWithBooleanFallback,
 	parseTransferableValues,
 	RESERVED_ID_PREFIXES,
 	SatelliteConfigFieldsSchema,
+	SatelliteSurfaceAppearanceSchema,
 	SatelliteSurfaceLayoutSchema,
 	type ParsedParams,
 	type TransferableValue,
 	type SatelliteControlStylePreset,
 } from '@satellite-mock/protocol'
+import { z } from 'zod'
+import { BitmapCache } from './bitmapCache.js'
 import type { Device } from './devices.js'
 import { DEFAULT_BUTTON_STYLE } from './render/buttonStyle.js'
 import type { CommandContext, CommandHandler, SatelliteSession } from './satelliteSession.js'
@@ -44,6 +52,11 @@ const MAX_SUBSCRIPTIONS_PER_CONNECTION = 64
 /** The mock actually rasterises every control, so it caps rendered controls below upstream's grid limit. */
 const MAX_RENDERED_CONTROLS = 512
 const MAX_BITMAP_DIMENSION = 512
+/**
+ * Most a client may ask the server to track in its bitmap cache. Companion has no limit, but the
+ * record costs the server memory per id, and the mock is public.
+ */
+const MAX_BITMAP_CACHE_BYTES = 256 * 1024 * 1024
 
 function fail(session: SatelliteSession, messageName: string, deviceId: string | null, message: string): void {
 	session.send(buildErrorResponse(messageName, deviceId, message, session.capabilities))
@@ -59,8 +72,8 @@ function ok(
 }
 
 /** Decode a base64 JSON parameter, size-checked before decode and before parse. */
-function decodeJsonParam(value: string): unknown | undefined {
-	const decoded = decodeBase64(value, MAX_DECODED_JSON_BYTES)
+function decodeJsonParam(value: string, maxDecodedBytes = MAX_DECODED_JSON_BYTES): unknown | undefined {
+	const decoded = decodeBase64(value, maxDecodedBytes)
 	if (decoded === undefined) return undefined
 	try {
 		return JSON.parse(decoded)
@@ -201,6 +214,14 @@ const addDevice: CommandHandler = (context) => {
 		configFields,
 		addedAt: Date.now(),
 		firmwareUpdateUrl: null,
+		// Absent or unknown means `string`, so older clients keep receiving text. Before 1.16 the
+		// parameter did not exist, and is ignored.
+		variableEncoding: session.capabilities.jsonVariables
+			? (parseSatelliteVariableEncoding(params.VARIABLE_ENCODING) ?? 'string')
+			: 'string',
+		// Unknown events are dropped, so a client can ask for ones a newer version defines.
+		controlEvents: session.capabilities.controlEvents ? parseSatelliteControlEvents(params.CONTROL_EVENTS) : [],
+		appearance: null,
 	}
 
 	if (idInUse) {
@@ -221,6 +242,7 @@ const removeDevice: CommandHandler = (context) => {
 	const device = requireDevice(context, 'REMOVE-DEVICE')
 	if (!device) return
 	context.session.devices.remove(device.id)
+	context.session.controlEvents.forgetDevice(device.id)
 	context.session.events.onDeviceRemoved?.(context.session, device)
 	ok(context.session, 'REMOVE-DEVICE', device.id)
 }
@@ -274,6 +296,8 @@ const keyPress: CommandHandler = (context) => {
 
 	context.session.events.onKeyPress?.(context.session, device, control.id, pressed)
 	ok(context.session, messageName, device.id)
+	// After the OK, as Companion replies before the actions run that the events report.
+	context.session.controlEvents.keyPress(device, control.id, pressed)
 }
 
 const keyRotate: CommandHandler = (context) => {
@@ -319,12 +343,108 @@ const setVariableValue: CommandHandler = (context) => {
 	const encoded = params.VALUE
 	if (encoded === undefined || encoded === true) return fail(session, messageName, device.id, ERRORS.missingValue)
 
-	const value = decodeBase64(encoded, MAX_DECODED_JSON_BYTES)
-	if (value === undefined) return fail(session, messageName, device.id, ERRORS.missingValue)
+	// ENCODING arrived in 1.16; an older server ignores it and takes the value as text.
+	const encoding = session.capabilities.jsonVariables ? parseSatelliteVariableEncoding(params.ENCODING) : 'string'
+	if (!encoding) return fail(session, messageName, device.id, ERRORS.invalidEncoding)
+
+	const text = decodeBase64(encoded, MAX_DECODED_JSON_BYTES)
+	if (text === undefined) return fail(session, messageName, device.id, ERRORS.missingValue)
+
+	let value: unknown
+	try {
+		value = decodeSatelliteVariableValue(text, encoding)
+	} catch {
+		return fail(session, messageName, device.id, ERRORS.invalidValue)
+	}
 
 	session.events.onVariableValue?.(session, device, variable, value)
 	// The variable name is echoed only from 1.7.1.
 	ok(session, messageName, device.id, session.capabilities.echoVariableOnOk ? { VARIABLE: variable } : {})
+}
+
+/**
+ * `DEVICE-APPEARANCE` (1.15): how to draw the face of the surface. Its own message rather than part of
+ * `ADD-DEVICE`, because a body image can be large. All or nothing, as in Companion: one that does not
+ * place every control of the layout is refused whole, rather than drawing a face with holes in it.
+ */
+const deviceAppearance: CommandHandler = (context) => {
+	const messageName = 'DEVICE-APPEARANCE'
+	const { session, params } = context
+	const device = requireDevice(context, messageName)
+	if (!device) return
+
+	if (!params.APPEARANCE || params.APPEARANCE === true) {
+		return fail(session, messageName, device.id, ERRORS.missingAppearance)
+	}
+
+	const invalid = (reason: string) =>
+		// The reason may span lines (from zod), which a message value cannot.
+		fail(session, messageName, device.id, `Invalid APPEARANCE: ${reason.replace(/\s*[\r\n]+\s*/g, ' ')}`)
+
+	// Bounded by the line limit already; the decoded size is checked again so a body image is never
+	// parsed beyond it.
+	const decoded = decodeJsonParam(params.APPEARANCE, session.maxLineBytes)
+	if (decoded === undefined) return invalid('it is not base64 encoded JSON')
+
+	const parsed = SatelliteSurfaceAppearanceSchema.safeParse(decoded)
+	if (!parsed.success) return invalid(z.prettifyError(parsed.error))
+
+	const appearance = parsed.data
+	const uncovered = [...device.surface.controls.keys()].filter((id) => !Object.hasOwn(appearance.controls, id))
+	if (uncovered.length > 0) return invalid(`it is missing controls: ${uncovered.join(', ')}`)
+
+	device.appearance = appearance
+	session.events.onDeviceAppearance?.(session, device)
+	ok(session, messageName, device.id)
+}
+
+/**
+ * `BITMAP-CACHE` (1.16): opt in to caching bitmaps, resize the budget, or purge with 0. Synchronous,
+ * so no message can be sent between deciding what to evict and telling the client.
+ */
+const bitmapCacheSize: CommandHandler = (context) => {
+	const messageName = 'BITMAP-CACHE'
+	const { session, params } = context
+
+	const budgetBytes = parseByteCount(params.BYTES)
+	if (budgetBytes === null) return fail(session, messageName, null, ERRORS.invalidBytes)
+	if (budgetBytes > MAX_BITMAP_CACHE_BYTES) {
+		return fail(session, messageName, null, `Cache too large (limit ${MAX_BITMAP_CACHE_BYTES} bytes)`)
+	}
+
+	const cache = session.bitmapCache
+	if (budgetBytes === 0) {
+		// Purge: everything goes, and the client may drop its cache once it has the OK.
+		if (cache) for (const line of buildBitmapEvictions('all')) session.send(line)
+		session.bitmapCache = null
+	} else if (cache) {
+		const evicted = cache.resize(budgetBytes)
+		const lines =
+			evicted.length > 0 && cache.entryCount === 0 ? buildBitmapEvictions('all') : buildBitmapEvictions(evicted)
+		for (const line of lines) session.send(line)
+	} else {
+		session.bitmapCache = new BitmapCache(budgetBytes)
+	}
+
+	ok(session, messageName, null, { BYTES: budgetBytes })
+}
+
+/**
+ * `BITMAP-COST` (1.16): what a cached bitmap really costs the client to store. Never answered, as in
+ * Companion, except with an error.
+ */
+const bitmapCost: CommandHandler = (context) => {
+	const messageName = 'BITMAP-COST'
+	const { session, params } = context
+
+	const bitmapId = params.BITMAP_ID
+	if (typeof bitmapId !== 'string' || !bitmapId) return fail(session, messageName, null, ERRORS.missingBitmapId)
+	const bytes = parseByteCount(params.BYTES)
+	if (bytes === null) return fail(session, messageName, null, ERRORS.invalidBytes)
+
+	// A report for a bitmap since evicted, or after caching was turned off, is harmless.
+	const evicted = session.bitmapCache?.setCost(bitmapId, bytes) ?? []
+	for (const line of buildBitmapEvictions(evicted)) session.send(line)
 }
 
 const firmwareUpdateInfo: CommandHandler = (context) => {
@@ -511,6 +631,8 @@ export function buildCommandHandlers(capabilities: {
 	subscriptions: boolean
 	changePage: boolean
 	firmwareUpdateInfo: boolean
+	appearance: boolean
+	bitmapCache: boolean
 }): Map<string, CommandHandler> {
 	const handlers = new Map<string, CommandHandler>([
 		['ADD-DEVICE', addDevice],
@@ -523,6 +645,11 @@ export function buildCommandHandlers(capabilities: {
 	if (capabilities.pincodeLock) handlers.set('PINCODE-KEY', pincodeKey)
 	if (capabilities.changePage) handlers.set('CHANGE-PAGE', changePage)
 	if (capabilities.firmwareUpdateInfo) handlers.set('FIRMWARE-UPDATE-INFO', firmwareUpdateInfo)
+	if (capabilities.appearance) handlers.set('DEVICE-APPEARANCE', deviceAppearance)
+	if (capabilities.bitmapCache) {
+		handlers.set('BITMAP-CACHE', bitmapCacheSize)
+		handlers.set('BITMAP-COST', bitmapCost)
+	}
 	if (capabilities.subscriptions) {
 		handlers.set('ADD-SUB', addSub)
 		handlers.set('REMOVE-SUB', removeSub)

@@ -238,6 +238,41 @@ button.tab:focus-visible {
 	}
 }
 
+/* A card's heading with a control beside it; the heading keeps its usual look and spacing. */
+.card-head {
+	display: flex;
+	justify-content: space-between;
+	align-items: center;
+	gap: 0.75rem;
+	flex-wrap: wrap;
+	margin-bottom: 0.75rem;
+}
+.card-head h2 {
+	margin: 0;
+}
+/* A pair of buttons that choose one of two, sized to sit beside a card heading. */
+.segmented {
+	display: flex;
+	border: 1px solid var(--line);
+	border-radius: 6px;
+	overflow: hidden;
+}
+.segmented button {
+	background: none;
+	border-radius: 0;
+	color: var(--muted);
+	padding: 0.2rem 0.65rem;
+	font-size: 0.8rem;
+}
+.segmented button[aria-pressed='true'] {
+	background: var(--accent);
+	color: #fff;
+}
+.segmented button:focus-visible {
+	outline: 2px solid var(--accent);
+	outline-offset: -2px;
+}
+
 .grid {
 	display: grid;
 	gap: 0.4rem;

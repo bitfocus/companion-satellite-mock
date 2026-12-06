@@ -1,0 +1,213 @@
+/* The surface drawn as its face: controls wherever the surface has them, at the size it draws them, with the bare
+   face showing between them. Ported from Companion's SurfaceCanvas.css, SurfaceControlDetail.css, SurfaceLeds.css and
+   the parts of ButtonPreview.css a grid button is drawn with. Companion's theme tokens are copied in below with their
+   dark-theme values, under local names, so the rules themselves can be re-synced as they are. */
+.surface-face-viewport {
+	--face-ground: #222;
+	--face-button-bg: #000;
+	--face-button-border: rgba(100, 100, 100, 0.4);
+	--face-border-strong: #636363;
+	--face-light: #3f3f3f;
+	--face-shadow: #000;
+
+	/* Room around the face so a led ring on an edge control is not cut off, matching Companion's viewport */
+	padding: 12px;
+	border-radius: 6px;
+	background-color: var(--face-ground);
+	/* Never scrolls sideways: the face is fitted to this width. Anything a hair over is clipped, not scrolled. */
+	overflow: hidden;
+}
+
+/* A surface which describes its own face is the device itself, so it sits on the page rather than on the dark
+   ground, which fights with a face of any colour but its own. */
+.surface-face-viewport.has-face {
+	background-color: transparent;
+
+	.surface-face-canvas {
+		/* A hairline and a soft shadow, so the device stands out from the page whatever its colour. A drop-shadow
+		   follows the alpha of the artwork, so it traces the outline of the device rather than the box around it. */
+		filter: drop-shadow(0 0 1px var(--face-border-strong))
+			drop-shadow(0 2px 6px color-mix(in srgb, var(--face-shadow) 25%, transparent));
+	}
+}
+
+/* Also carries `.grid` (see SurfaceFace), whose own layout does not apply here */
+.grid.surface-face-canvas {
+	display: block;
+	position: relative;
+}
+
+/* The control's hit area, with its padding (set inline) insetting the drawn control to exactly where the surface has
+   it. No border or padding of its own: a fixed few pixels taken off every side is nothing on a key but a large part
+   of a thin strip, and squashes it out of the shape its image is drawn at. */
+.surface-face-control {
+	position: absolute;
+	box-sizing: border-box;
+}
+
+.surface-face-control-border {
+	position: relative;
+	box-sizing: border-box;
+	width: 100%;
+	height: 100%;
+	border-radius: var(--control-radius, 12%);
+	background-color: var(--face-button-bg);
+
+	/* Lets the placeholder find out it has no room, and sizes the control detail */
+	container-type: size;
+
+	& img {
+		position: absolute;
+		inset: 0;
+		display: block;
+		width: 100%;
+		height: 100%;
+		object-fit: contain;
+		/* Pixels as sent, not smoothed into something the device never showed */
+		image-rendering: pixelated;
+		border-radius: inherit;
+	}
+
+	/* The outline, drawn over the image rather than around it, so it takes nothing from the shape the image is
+	   drawn at - as Companion draws the image under its border */
+	&::after {
+		content: '';
+		position: absolute;
+		inset: 0;
+		border-radius: inherit;
+		box-shadow: inset 0 0 0 1px var(--face-button-border);
+		pointer-events: none;
+	}
+}
+
+.surface-face-placeholder {
+	position: absolute;
+	inset: 0;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	overflow: hidden;
+	color: var(--muted);
+	font-size: 0.7rem;
+	white-space: nowrap;
+}
+
+/* A control too small to hold its id (a touch strip, a led) leaves it out rather than spilling it over the face; it
+   is still in the tooltip */
+@container (height < 32px) or (width < 32px) {
+	.surface-face-placeholder {
+		display: none;
+	}
+}
+
+/* The slices of one screen are drawn as one screen, rather than as keys sat edge to edge */
+.control-kind-lcd-segment .surface-face-control-border::after {
+	box-shadow: none;
+}
+
+/* A shuttle ring has a jog wheel in it, as a rule, which covers its middle - so it is labelled at the top, on the
+   ring itself */
+.control-kind-shuttle .surface-face-placeholder {
+	align-items: flex-start;
+	padding-top: 4%;
+}
+
+/* Held down: drawn pushed in, as Companion draws a key about to be pressed, and ringed as the grid view rings it so
+   it is not missed */
+.surface-face-control.pressed .surface-face-control-border {
+	transform: scale(0.94);
+	filter: brightness(0.85);
+	outline: 2px solid #fff;
+	outline-offset: 1px;
+}
+
+/* The detail drawn over a control to say what it is. Sized in `cqmin` of the control, which is a size container, so
+   it scales with the control rather than staying a fixed few pixels on a large jog wheel. */
+.surface-control-detail {
+	position: absolute;
+	inset: 0;
+	border-radius: inherit;
+	pointer-events: none;
+
+	/* A rim, so it reads as something raised off the face rather than printed on it */
+	box-shadow: inset 0 0 0 max(1px, 3cqmin) color-mix(in srgb, var(--face-border-strong) 45%, transparent);
+
+	&::after {
+		content: '';
+		position: absolute;
+	}
+}
+
+/* A knob: a pointer at twelve o'clock */
+.surface-control-detail-encoder::after {
+	top: 8cqmin;
+	left: 50%;
+	width: max(2px, 5cqmin);
+	height: 22cqmin;
+	translate: -50% 0;
+
+	border-radius: 9999px;
+	background-color: color-mix(in srgb, var(--face-light) 80%, transparent);
+}
+
+/* A jog wheel: the dimple a finger spins it by */
+.surface-control-detail-jog::after {
+	top: 16cqmin;
+	left: 60cqmin;
+	width: 18cqmin;
+	height: 18cqmin;
+
+	border-radius: 50%;
+	background-color: color-mix(in srgb, var(--face-light) 12%, transparent);
+	box-shadow:
+		inset 0 1px 3px color-mix(in srgb, var(--face-shadow) 80%, transparent),
+		0 0 0 1px color-mix(in srgb, var(--face-border-strong) 45%, transparent);
+}
+
+/* A shuttle ring: ridges around its outer edge. Whatever sits inside it (the jog, usually) is drawn on top. */
+.surface-control-detail-shuttle::after {
+	inset: 0;
+	border-radius: 50%;
+
+	background: repeating-conic-gradient(
+		color-mix(in srgb, var(--face-light) 35%, transparent) 0deg 3deg,
+		transparent 3deg 15deg
+	);
+	mask: radial-gradient(closest-side, transparent 84%, black 85% 95%, transparent 96%);
+}
+
+/* A control's leds, drawn over it: a strip across it, or a ring around the outside of it. Positioned within the
+   control's own box, so the leds sit with whatever the control is drawn as. */
+.surface-control-leds {
+	position: absolute;
+	inset: 0;
+	width: 100%;
+	height: 100%;
+	overflow: visible;
+	pointer-events: none;
+
+	/* An unlit led is still there - dim, so the ring reads as a ring before anything lights it */
+	& rect.led-off {
+		fill: color-mix(in srgb, var(--face-border-strong) 35%, transparent);
+	}
+}
+
+/* Reaches past the control by the ring's overhang (LED_RING_OVERHANG of 100) on every side */
+.surface-control-led-ring {
+	inset: -12%;
+	width: 124%;
+	height: 124%;
+
+	.led-track {
+		fill: none;
+		stroke: color-mix(in srgb, var(--face-shadow) 70%, transparent);
+	}
+
+	.led {
+		fill: none;
+	}
+
+	.led-off {
+		stroke: color-mix(in srgb, var(--face-border-strong) 35%, transparent);
+	}
+}

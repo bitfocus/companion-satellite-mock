@@ -79,6 +79,10 @@ describe('capabilitiesFor', () => {
 		expect(caps.leds).toBe(true)
 		expect(caps.rotaryAmount).toBe(true)
 		expect(caps.nonSquare).toBe(true)
+		expect(caps.appearance).toBe(true)
+		expect(caps.bitmapCache).toBe(true)
+		expect(caps.jsonVariables).toBe(true)
+		expect(caps.controlEvents).toBe(true)
 		expect(caps.bitmapFormats).toEqual(['rgb', 'png', 'webp'])
 	})
 
@@ -147,6 +151,7 @@ describe("agreement with Companion's feature table", () => {
 		NONSQUARE: '1',
 		BITMAP_FORMATS: 'rgb,png,webp',
 		ROTARY_AMOUNT: '1',
+		BITMAP_CACHE: '1',
 	}) as ParsedParams
 
 	it.each(KNOWN_API_VERSIONS.map((entry) => entry.version))(
@@ -168,6 +173,10 @@ describe("agreement with Companion's feature table", () => {
 				bitmapFormats: ours.bitmapFormats.length > 1,
 				leds: ours.leds,
 				rotaryAmount: ours.rotaryAmount,
+				appearance: ours.appearance,
+				bitmapCache: ours.bitmapCache,
+				jsonVariableValues: ours.jsonVariables,
+				controlEvents: ours.controlEvents,
 			}).toEqual(upstream)
 		}
 	)

@@ -168,7 +168,7 @@ describe('session data for the UI', () => {
 			supportsBrightness: true,
 		})
 		expect(snapshot?.connected).toBe(true)
-		expect(snapshot?.apiVersion).toBe('1.14.0')
+		expect(snapshot?.apiVersion).toBe('1.17.0')
 	})
 
 	it('surfaces a reported firmware url as inert text', async () => {

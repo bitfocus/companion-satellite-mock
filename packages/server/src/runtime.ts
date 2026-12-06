@@ -158,7 +158,9 @@ export class MockRuntime {
 			onKeyPress: (_c, device, controlId, pressed) => this.scenarios.press(device.id, controlId, pressed),
 			onKeyRotate: (_c, device, controlId, delta) => this.scenarios.rotate(device.id, controlId, delta),
 			onPincodeKey: (_c, device, digit) => this.scenarios.pincodeKey(device.id, digit),
-			onVariableValue: (_c, device, id, value) => this.scenarios.variable(device.id, id, value),
+			// Scenarios show values as text; a JSON-encoded one (1.16) is shown as its JSON.
+			onVariableValue: (_c, device, id, value) =>
+				this.scenarios.variable(device.id, id, typeof value === 'string' ? value : JSON.stringify(value)),
 			onChangePage: (_c, device, forward) => this.scenarios.changePage(device.id, forward),
 			// The command handler sends the one initial SUB-STATE; it asks here what the location
 			// currently shows. Having a second layer follow up with the real content produced a blank
@@ -189,6 +191,7 @@ export class MockRuntime {
 			// Without this the trace shows the handshake and input but never a single KEY-STATE,
 			// which is most of what a client author wants to see.
 			trace: (line) => session.record('out', line),
+			bitmapCache: () => connection.bitmapCache,
 		})
 
 		const configValues = device.configFields ? defaultConfigValues(device.configFields) : {}

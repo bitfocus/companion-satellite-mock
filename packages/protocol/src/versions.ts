@@ -38,6 +38,14 @@ export interface SatelliteCapabilities {
 	readonly bitmapFormats: readonly BitmapFormat[]
 	readonly leds: boolean
 	readonly rotaryAmount: boolean
+	/** `DEVICE-APPEARANCE`: the client describes how to draw the face of its surface. */
+	readonly appearance: boolean
+	/** `BITMAP_CACHE` in `CAPS`; `BITMAP-CACHE`/`BITMAP-COST` in, `BITMAP-EVICT` and `BITMAP_ID` out. */
+	readonly bitmapCache: boolean
+	/** `ENCODING=json` on variable values, and `VARIABLE_ENCODING` on `ADD-DEVICE`. */
+	readonly jsonVariables: boolean
+	/** `CONTROL_EVENTS` on `ADD-DEVICE`, and the `CONTROL-EVENT` messages it asks for. */
+	readonly controlEvents: boolean
 }
 
 /** Known API versions, with the Companion releases that introduced them (from the published spec). */
@@ -60,6 +68,9 @@ export const KNOWN_API_VERSIONS = [
 	{ version: '1.12.0', companion: 'v5.0+' },
 	{ version: '1.13.0', companion: 'v5.1+' },
 	{ version: '1.14.0', companion: 'v5.1+' },
+	{ version: '1.15.0', companion: 'v5.2+' },
+	{ version: '1.16.0', companion: 'v5.2+' },
+	{ version: '1.17.0', companion: 'v5.2+' },
 ] as const satisfies readonly { version: string; companion: string | null }[]
 
 /** Compare two `x.y.z` versions. Not general-purpose semver — no prerelease or build metadata. */
@@ -116,6 +127,10 @@ export function capabilitiesFor(apiVersion: string): SatelliteCapabilities {
 		bitmapFormats: atLeast(apiVersion, '1.12.0') ? BITMAP_FORMATS : (['rgb'] as const),
 		leds: atLeast(apiVersion, '1.13.0'),
 		rotaryAmount: atLeast(apiVersion, '1.14.0'),
+		appearance: atLeast(apiVersion, '1.15.0'),
+		bitmapCache: atLeast(apiVersion, '1.16.0'),
+		jsonVariables: atLeast(apiVersion, '1.16.0'),
+		controlEvents: atLeast(apiVersion, '1.17.0'),
 	}
 }
 

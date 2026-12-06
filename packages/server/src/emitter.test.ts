@@ -1,5 +1,6 @@
 import { capabilitiesFor, buildSurface, layoutFromLegacyParams, parseLineParameters } from '@satellite-mock/protocol'
 import { describe, expect, it } from 'vitest'
+import { BitmapCache } from './bitmapCache.js'
 import { formatColor, SurfaceEmitter } from './emitter.js'
 import type { Device } from './devices.js'
 import { RenderBudget } from './render/budget.js'
@@ -46,6 +47,9 @@ function makeDevice(addLine: string, overrides: Partial<Device> = {}): Device {
 		configFields: undefined,
 		addedAt: Date.now(),
 		firmwareUpdateUrl: null,
+		variableEncoding: 'string',
+		controlEvents: [],
+		appearance: null,
 		...overrides,
 	}
 }
@@ -389,5 +393,76 @@ describe('formatColor', () => {
 		expect(formatColor('#00ff00', 'hex')).toBe('#00ff00')
 		expect(formatColor('#00ff00', 'rgb')).toBe('rgb(0,255,0)')
 		expect(formatColor('#123456', 'rgb')).toBe('rgb(18,52,86)')
+	})
+})
+
+describe('SurfaceEmitter bitmap caching (1.16)', () => {
+	function cachedEmitter(budgetBytes: number) {
+		const connection = fakeConnection()
+		const device = makeDevice('KEYS_TOTAL=4 KEYS_PER_ROW=2 BITMAPS=72', { connection })
+		const cache = new BitmapCache(budgetBytes)
+		const emitter = new SurfaceEmitter({
+			device,
+			connection,
+			capabilities: capabilitiesFor('1.16.0'),
+			renderer: new ButtonRenderer(),
+			budget: new RenderBudget(100_000_000),
+			bitmapCache: () => cache,
+		})
+		return { emitter, connection, cache }
+	}
+
+	it('sends a bitmap once with its id, then the id alone wherever it is drawn again', async () => {
+		const { emitter, connection } = cachedEmitter(1_000_000)
+		emitter.draw('0/0', { bgColor: '#ff0000' })
+		await tick()
+		emitter.draw('0/1', { bgColor: '#ff0000' })
+		await tick()
+
+		const [first, second] = connection.sentLines.map((line) => parseLineParameters(line))
+		expect(first?.BITMAP).toBeTypeOf('string')
+		expect(first?.BITMAP_ID).toBeTypeOf('string')
+		expect(second?.BITMAP).toBeUndefined()
+		expect(second?.BITMAP_ID).toBe(first?.BITMAP_ID)
+	})
+
+	it('tells the client what to evict before the bitmap that needs the room', async () => {
+		// Room for exactly one 72px bitmap.
+		const { emitter, connection } = cachedEmitter(72 * 72 * 4)
+		emitter.draw('0/0', { bgColor: '#ff0000' })
+		await tick()
+		const firstId = parseLineParameters(connection.sentLines[0]!).BITMAP_ID
+		emitter.draw('0/1', { bgColor: '#00ff00' })
+		await tick()
+
+		expect(connection.sentLines[1]).toBe(`BITMAP-EVICT BITMAP_IDS="${String(firstId)}"`)
+		expect(connection.sentLines[2]).toMatch(/^KEY-STATE .*BITMAP=.* BITMAP_ID=/)
+	})
+
+	it('sends a bitmap too large for the whole budget uncached', async () => {
+		const { emitter, connection } = cachedEmitter(100)
+		emitter.draw('0/0', { bgColor: '#ff0000' })
+		await tick()
+		const params = parseLineParameters(connection.sentLines[0]!)
+		expect(params.BITMAP).toBeTypeOf('string')
+		expect(params.BITMAP_ID).toBeUndefined()
+	})
+})
+
+describe('SurfaceEmitter variable encoding (1.16)', () => {
+	const outputs = [{ id: 'v', type: 'output' as const, name: 'V' }]
+
+	it('sends a typed value as JSON to a client that asked for it, and as text otherwise', () => {
+		const json = makeEmitter(undefined, { variables: outputs, variableEncoding: 'json' })
+		json.emitter.sendVariable('v', 5)
+		expect(json.connection.sentLines).toEqual([
+			`VARIABLE-VALUE DEVICEID="dev1" VARIABLE="v" VALUE="${Buffer.from('5').toString('base64')}" ENCODING="json"`,
+		])
+
+		const text = makeEmitter(undefined, { variables: outputs })
+		text.emitter.sendVariable('v', { a: 1 })
+		expect(text.connection.sentLines).toEqual([
+			`VARIABLE-VALUE DEVICEID="dev1" VARIABLE="v" VALUE="${Buffer.from('{"a":1}').toString('base64')}"`,
+		])
 	})
 })
